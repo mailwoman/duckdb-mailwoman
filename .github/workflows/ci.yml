@@ -26,7 +26,7 @@ jobs:
             duckdb_asset: duckdb-cli-linux-amd64.tar.gz
             duckdb_bin: duckdb
             check_fmt: true
-          - os: macos-14
+          - os: macos-latest
             duckdb_platform: osx_arm64
             lib_name: libmailwoman.dylib
             duckdb_asset: duckdb-cli-osx-arm64.tar.gz
@@ -50,6 +50,32 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Sparse-checkout mailwoman Rust crates on Windows (NTFS colon filename workaround)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .mailwoman-src
+          git clone --filter=blob:none --no-checkout https://github.com/sister-software/mailwoman.git .mailwoman-src
+          git -C .mailwoman-src sparse-checkout init --cone
+          git -C .mailwoman-src sparse-checkout set \
+            packages/core/crates \
+            packages/hrt/crates \
+            packages/license/crates \
+            packages/mtf/crates \
+            packages/neural/crates \
+            packages/postcode/data \
+            packages/recognizer \
+            packages/registry/crates \
+            packages/trainer/crates
+          git -C .mailwoman-src checkout e8cd5394bc5506af65aa8eef7155260c1d237505
+          mkdir -p .cargo
+          cat <<'EOF' > .cargo/config.toml
+          [patch."https://github.com/sister-software/mailwoman.git"]
+          mailwoman-parse = { path = ".mailwoman-src/packages/neural/crates/mailwoman-parse" }
+          neural-infer = { path = ".mailwoman-src/packages/neural/crates/neural-infer" }
+          EOF
 
       - name: Check formatting
         if: matrix.check_fmt

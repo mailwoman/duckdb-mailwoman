@@ -80,6 +80,8 @@ python3 scripts/append_extension_metadata.py \
 
 Replace `libmailwoman.so` and `linux_amd64` with `libmailwoman.dylib` + `osx_arm64` / `osx_amd64` on macOS, or `target/release/mailwoman.dll` + `windows_amd64` on Windows.
 
+> **Windows note:** Until `mailwoman-parse` is published to crates.io, Cargo's git checkout of `sister-software/mailwoman` fails on NTFS because `packages/dictionaries/` contains three Who's On First filenames with colons (`name:eng_x_preferred.txt`). On Windows, sparse-checkout the Rust crates (excluding `packages/dictionaries/`) and add a local `.cargo/config.toml` `[patch."https://github.com/sister-software/mailwoman.git"]` pointing `mailwoman-parse` and `neural-infer` to that sparse checkout (see `.github/workflows/ci.yml`).
+
 Load the unsigned local build in DuckDB:
 
 ```sql

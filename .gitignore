@@ -1,5 +1,8 @@
 /target
 /build
+/.mailwoman-src
+/.duckdb-cli
+/.cargo/config.toml
 /*.duckdb_extension
 /*.geoparquet
 /*.parquet
