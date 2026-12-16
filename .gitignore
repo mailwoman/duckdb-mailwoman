@@ -1,5 +1,6 @@
 /target
 /build
+/configure
 /.mailwoman-src
 /.duckdb-cli
 /.cargo/config.toml

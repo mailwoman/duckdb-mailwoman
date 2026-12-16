@@ -1,0 +1,20 @@
+# name: test/sql/mailwoman.test
+# description: test mailwoman extension normalization and NULL handling
+# group: [sql]
+
+require mailwoman
+
+query I
+SELECT mw_normalize_address('1600 PENNSYLVANIA AVE NW, WASHINGTON DC 20500');
+----
+1600 Pennsylvania Ave NW, Washington DC 20500
+
+query I
+SELECT mw_normalize_address(NULL);
+----
+NULL
+
+statement error
+SELECT mw_parse_address('1600 Pennsylvania Ave NW, Washington, DC 20500');
+----
+mw_set_model_dir
