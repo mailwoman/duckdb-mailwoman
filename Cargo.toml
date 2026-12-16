@@ -1,0 +1,29 @@
+[package]
+name = "mailwoman"
+version = "0.1.0"
+edition = "2021"
+description = "DuckDB Community Extension for offline neural postal-address parsing and normalization powered by mailwoman-parse."
+license = "AGPL-3.0-only OR LicenseRef-Commercial"
+repository = "https://github.com/mailwoman/duckdb-mailwoman"
+homepage = "https://mailwoman.io"
+readme = "README.md"
+keywords = ["duckdb", "address", "postal", "nlp", "geocoding"]
+categories = ["database", "text-processing"]
+
+[lib]
+name = "mailwoman"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+duckdb = { version = "1.20001.0", default-features = false, features = ["vscalar", "loadable-extension"] }
+libduckdb-sys = { version = "1.20001.0", default-features = false, features = ["capi-v1", "loadable-extension"] }
+mailwoman-parse = { git = "https://github.com/sister-software/mailwoman.git", rev = "e8cd5394bc5506af65aa8eef7155260c1d237505" }
+
+[dev-dependencies]
+neural-infer = { git = "https://github.com/sister-software/mailwoman.git", rev = "e8cd5394bc5506af65aa8eef7155260c1d237505" }
+tempfile = "3"
+
+[profile.release]
+lto = true
+strip = true
+opt-level = 3

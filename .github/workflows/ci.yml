@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  DUCKDB_CLI_VERSION: v2.0.1
+  DUCKDB_CAPI_VERSION: v1.2.0
+  EXTENSION_VERSION: 0.1.0
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.duckdb_platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            duckdb_platform: linux_amd64
+            lib_name: libmailwoman.so
+            duckdb_asset: duckdb-cli-linux-amd64.tar.gz
+            duckdb_bin: duckdb
+            check_fmt: true
+          - os: macos-14
+            duckdb_platform: osx_arm64
+            lib_name: libmailwoman.dylib
+            duckdb_asset: duckdb-cli-osx-arm64.tar.gz
+            duckdb_bin: duckdb
+            check_fmt: false
+          - os: windows-latest
+            duckdb_platform: windows_amd64
+            lib_name: mailwoman.dll
+            duckdb_asset: duckdb-cli-windows-amd64.zip
+            duckdb_bin: duckdb.exe
+            check_fmt: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: matrix.check_fmt
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit and integration tests
+        run: cargo test
+
+      - name: Build release cdylib
+        run: cargo build --release
+
+      - name: Append DuckDB extension metadata footer
+        shell: bash
+        run: |
+          mkdir -p build
+          python3 scripts/append_extension_metadata.py \
+            --library-file "target/release/${{ matrix.lib_name }}" \
+            --extension-name mailwoman \
+            --out-file build/mailwoman.duckdb_extension \
+            --duckdb-platform "${{ matrix.duckdb_platform }}" \
+            --duckdb-version "${{ env.DUCKDB_CAPI_VERSION }}" \
+            --extension-version "${{ env.EXTENSION_VERSION }}"
+
+      - name: Generate synthetic MWN1 test model
+        run: cargo run --release --example generate_synthetic_model -- target/synthetic-model
+
+      - name: Download DuckDB CLI (${{ env.DUCKDB_CLI_VERSION }})
+        shell: bash
+        run: |
+          mkdir -p .duckdb-cli
+          URL="https://github.com/duckdb/duckdb/releases/download/${{ env.DUCKDB_CLI_VERSION }}/${{ matrix.duckdb_asset }}"
+          curl -fsSL "$URL" -o ".duckdb-cli/${{ matrix.duckdb_asset }}"
+          if [[ "${{ matrix.duckdb_asset }}" == *.tar.gz ]]; then
+            tar -xzf ".duckdb-cli/${{ matrix.duckdb_asset }}" -C .duckdb-cli
+          else
+            python3 -m zipfile -e ".duckdb-cli/${{ matrix.duckdb_asset }}" .duckdb-cli
+          fi
+          chmod +x ".duckdb-cli/${{ matrix.duckdb_bin }}" || true
+          ".duckdb-cli/${{ matrix.duckdb_bin }}" --version
+
+      - name: Verify extension LOAD, SQL functions, and error handling in DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          DUCKDB=".duckdb-cli/${{ matrix.duckdb_bin }}"
+          EXT_PATH="build/mailwoman.duckdb_extension"
+          MODEL_DIR="$(pwd)/target/synthetic-model"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            MODEL_DIR="$(cygpath -m "$MODEL_DIR")"
+          fi
+
+          # 1. Normalization works with zero weights configured.
+          NORM_OUT="$("$DUCKDB" -unsigned -noheader -list -c "LOAD '$EXT_PATH'; SELECT mw_normalize_address('1600 PENNSYLVANIA AVE NW, WASHINGTON DC 20500');")"
+          echo "Normalized: $NORM_OUT"
+          [[ "$NORM_OUT" == "1600 Pennsylvania Ave NW, Washington DC 20500" ]]
+
+          # 2. Missing weights produces a clean SQL error (non-zero exit, no crash).
+          set +e
+          MISSING_ERR="$(env -u MAILWOMAN_MODEL_DIR -u MAILWOMAN_WEIGHTS_OVERLAY_ROOT -u MAILWOMAN_DATA_ROOT \
+            "$DUCKDB" -unsigned -c "LOAD '$EXT_PATH'; SELECT mw_parse_address('1600 Pennsylvania Ave NW');" 2>&1)"
+          MISSING_RC=$?
+          set -e
+          echo "Missing-weights error (rc=$MISSING_RC): $MISSING_ERR"
+          [[ "$MISSING_RC" -ne 0 ]]
+          echo "$MISSING_ERR" | grep -q "mw_set_model_dir"
+
+          # 3. mw_set_model_dir + 1-arg, 2-arg, 3-arg mw_parse_address + NULL handling.
+          PARSE_OUT="$("$DUCKDB" -unsigned -noheader -list -c "
+            LOAD '$EXT_PATH';
+            SELECT mw_set_model_dir('$MODEL_DIR');
+            SELECT p.normalized_text || '|' || coalesce(p.locale_country, '') || '|' || (p.street IS NOT NULL)::VARCHAR
+            FROM (SELECT mw_parse_address('1600 PENNSYLVANIA AVE NW, WASHINGTON DC 20500', 'US') AS p);
+            SELECT (mw_parse_address(NULL) IS NULL)::VARCHAR;
+            SELECT p.locale_country
+            FROM (SELECT mw_parse_address('1600 PENNSYLVANIA AVE NW', 'US', '$MODEL_DIR') AS p);
+          ")"
+          echo "$PARSE_OUT"
+          echo "$PARSE_OUT" | grep -q "1600 Pennsylvania Ave NW, Washington DC 20500|US|true"
+          echo "$PARSE_OUT" | grep -q "^true$"
+          echo "$PARSE_OUT" | grep -q "^US$"
+
+      - name: Verify GeoParquet + DuckDB Spatial example
+        shell: bash
+        run: |
+          set -euo pipefail
+          DUCKDB=".duckdb-cli/${{ matrix.duckdb_bin }}"
+          EXT_PATH="build/mailwoman.duckdb_extension"
+          MODEL_DIR="$(pwd)/target/synthetic-model"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            MODEL_DIR="$(cygpath -m "$MODEL_DIR")"
+          fi
+
+          SPATIAL_OUT="$(MAILWOMAN_MODEL_DIR="$MODEL_DIR" "$DUCKDB" -unsigned \
+            -cmd "LOAD '$EXT_PATH';" \
+            -f examples/geoparquet-spatial.sql)"
+          echo "$SPATIAL_OUT"
+          echo "$SPATIAL_OUT" | grep -q "POINT (-77.0365 38.8977)"
+          echo "$SPATIAL_OUT" | grep -q "1600 Pennsylvania Ave NW, Washington DC 20500"
+
+      - name: Upload built extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mailwoman-${{ matrix.duckdb_platform }}
+          path: build/mailwoman.duckdb_extension

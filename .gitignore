@@ -1,0 +1,6 @@
+/target
+/build
+/*.duckdb_extension
+/*.geoparquet
+/*.parquet
+.DS_Store
