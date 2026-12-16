@@ -99,7 +99,7 @@ SELECT mw_parse_address('1600 Pennsylvania Ave NW, Washington, DC 20500', 'US');
 
 ```bash
 # Generate a tiny synthetic MWN1 model for smoke testing (or point MAILWOMAN_MODEL_DIR at real weights)
-cargo run --release --example generate_synthetic_model -- target/synthetic-model
+cargo run --example generate_synthetic_model -- target/synthetic-model
 MAILWOMAN_MODEL_DIR=target/synthetic-model duckdb -unsigned \
   -cmd "LOAD 'build/mailwoman.duckdb_extension';" \
   -f examples/geoparquet-spatial.sql
